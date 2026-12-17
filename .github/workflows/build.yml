@@ -109,16 +109,24 @@ jobs:
           $version = python -c "from version import VERSION; print(VERSION)"
           & $iscc "/DAppVersion=$version" installer\MyPDF.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Build Microsoft Store package (.msix)
-        run: python tools/make_msix.py dist/MyPDF installer/Output
       - name: Upload to the draft release
         shell: bash
         run: gh release upload "$TAG" installer/Output/*.exe --repo "$GITHUB_REPOSITORY" --clobber
+      # The Store package is built after the .exe is already on the release: a Store-only problem
+      # must never hold up the update for Windows users.
+      - name: Build Microsoft Store package (.msix)
+        id: msix
+        continue-on-error: true
+        run: python tools/make_msix.py dist/MyPDF installer/Output
       # Kept as a draft release here (only people with write access see drafts, and MyPDF's update
       # check never does). Upload it by hand in Partner Center > Submission > Packages.
       - name: Keep the .msix as a draft release
         shell: bash
         run: |
+          if ! ls installer/Output/*.msix > /dev/null 2>&1; then
+            echo "No .msix was built (see the Store package step above); skipping the Store draft."
+            exit 0
+          fi
           tag="store-v${TAG#v}"
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
             gh release create "$tag" --draft --repo "$GITHUB_REPOSITORY" --title "MyPDF ${TAG#v} (Microsoft Store)" \
@@ -128,7 +136,7 @@ jobs:
   mac:
     needs: draft
     if: inputs.mac
-    runs-on: macos-14
+    runs-on: macos-15             # macos-14 was retired on 2 Nov 2026; macos-15 is the arm64 image
     # With these secrets the app is signed with the Developer ID and notarized by Apple,
     # so Macs open it without a warning. MAC_CERT_P12 is the base64 of the exported .p12.
     env:
